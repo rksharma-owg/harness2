@@ -1,0 +1,56 @@
+name: WorkBuddy 278 preflight
+
+on:
+  push:
+    branches: [preflight/workbuddy-278]
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 6868817518876de8fd170c6a8354daca273b6191
+  PATCH_SHA: 74db421b910382014eddddbc52a135d6d94247c4
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13']
+    name: Linux Python ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PATCH_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify contribution and base
+        run: |
+          python --version
+          test "$(git rev-parse HEAD)" = "$PATCH_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          git log -2 --format='%H %s'
+          git diff "$BASE_SHA" "$PATCH_SHA" --check
+      - name: Run baseline tests
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/harness2-baseline" "$BASE_SHA"
+          cd "$RUNNER_TEMP/harness2-baseline"
+          python -m unittest discover -s tests
+      - name: Run WorkBuddy regression
+        run: python -m unittest discover -s tests -p test_workbuddy_score.py -v
+      - name: Run all tests
+        run: python -m unittest discover -s tests
+      - name: Lint the changed files
+        run: |
+          python -m pip install ruff==0.17.7
+          ruff check harness2/benchmarks/workbuddy.py tests/test_workbuddy_score.py
+      - name: Build and smoke-test the wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
+          python -m pip install --no-deps "$RUNNER_TEMP"/wheels/harness2-*.whl
+          cd "$RUNNER_TEMP"
+          harness2-report --help
